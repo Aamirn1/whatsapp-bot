@@ -14,7 +14,17 @@ app.listen(PORT, () => console.log(`Web server listening on port ${PORT}`));
 const client = new Client({
     authStrategy: new LocalAuth(),
     puppeteer: {
-        args: ['--no-sandbox', '--disable-setuid-sandbox']
+        executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || '/usr/bin/chromium-browser',
+        args: [
+             '--no-sandbox', 
+             '--disable-setuid-sandbox', 
+             '--disable-dev-shm-usage', 
+             '--disable-accelerated-2d-canvas', 
+             '--no-first-run', 
+             '--no-zygote', 
+             '--single-process', 
+             '--disable-gpu'
+        ]
     }
 });
 
