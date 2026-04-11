@@ -1,6 +1,5 @@
 const { Client, LocalAuth } = require('whatsapp-web.js');
-const qrcode = require('qrcode-terminal');
-const { getSession, updateSession, sessions } = require('./sessions');
+const { getSession, updateSession, clearSession, getActiveUsers } = require('./sessions');
 const { processUserMessage } = require('./ai');
 require('dotenv').config();
 
@@ -21,7 +20,7 @@ app.get('/', (req, res) => {
     }
 });
 
-const PORT = process.env.PORT || 3000;
+const PORT = Math.abs(process.env.PORT || 3000);
 app.listen(PORT, () => console.log(`Web server listening on port ${PORT}`));
 
 const client = new Client({
@@ -51,26 +50,100 @@ client.on('ready', () => {
 });
 
 function extractUserId(text) {
-    const match = text.match(/User(?: Number)?:\s*([0-9]+@c\.us)/);
-    return match ? match[1] : null;
+    const match = text.match(/User:\s*([0-9]+)/);
+    return match ? `${match[1]}@c.us` : null;
 }
 
-// Important: using message_create listens to both incoming AND outgoing messages.
-// This is critical so if you reply from your own phone, the bot intercepts your command!
 client.on('message_create', async (message) => {
     if (message.isGroupMsg) return;
 
     const fromMe = message.fromMe;
     const text = message.body.trim();
-    
-    // Determine the true sender ID depending on if you sent it or received it
     const senderId = fromMe ? message.to : message.from;
 
-    // === ADMIN QUOTE/REPLY COMMANDS ===
-    // If you (the bot owner) send a message, OR if it's sent specifically by your 3205719979 number:
     const isAdmin = fromMe || message.from.includes('3205719979');
+    const adminDest = client.info.wid._serialized;
 
+    // === ADMIN LOGIC & SLASH COMMANDS ===
     if (isAdmin) {
+        
+        // 1. SLASH COMMANDS
+        if (text.startsWith('/')) {
+            const parts = text.split(' ');
+            const cmd = parts[0].toLowerCase();
+
+            if (cmd === '/help') {
+                const helpText = `*Admin Commands:*
+/userslist : See all users waiting for action
+/price <number> <amount> : Send bill
+/paymentapproved <number> : Approve payment
+/cancel <number> : Cancel a user's order
+
+*Example:* /price 92312345678 1500`;
+                await client.sendMessage(adminDest, helpText);
+                return;
+            }
+
+            if (cmd === '/userslist') {
+                const active = getActiveUsers();
+                if (active.length === 0) {
+                    await client.sendMessage(adminDest, "No active orders waiting right now.");
+                    return;
+                }
+                let msg = `*Active Users Waiting:*\n\n`;
+                active.forEach(({userId, data}) => {
+                    const rawNum = userId.split('@')[0];
+                    msg += `👤 *${rawNum}*\nStatus: ${data.state}\nPlatform: ${data.orderDetails?.platform || 'N/A'} | Service: ${data.orderDetails?.service || 'N/A'}\n💬 Direct Msg: wa.me/${rawNum}\n\n`;
+                });
+                await client.sendMessage(adminDest, msg);
+                return;
+            }
+
+            if (cmd === '/price') {
+                const targetRaw = parts[1];
+                const priceAmount = parts.slice(2).join(' ');
+                if (!targetRaw || !priceAmount) {
+                     await client.sendMessage(adminDest, "Format error. Use: /price <number> <amount>");
+                     return;
+                }
+                const targetUserId = `${targetRaw}@c.us`;
+                const session = getSession(targetUserId);
+
+                updateSession(targetUserId, { state: 'WAITING_FOR_PAYMENT', price: priceAmount });
+                const platform = session.orderDetails?.platform || 'Unknown';
+                const service = session.orderDetails?.service || 'Unknown';
+                const qty = session.orderDetails?.quantity || 'Unknown';
+
+                const billMessage = `Here is your order summary 🧾\n\nPlatform: ${platform}\nService: ${service}\nQuantity: ${qty}\n\nTotal Amount: Rs ${priceAmount}\n\nPayment Details:\nEasypaisa Account: 03185614193\nName: Muhammad Aamir\n\nPlease send your payment screenshot or write down your Transaction ID (TXID) below after payment ✅`;
+
+                await client.sendMessage(targetUserId, billMessage);
+                await client.sendMessage(adminDest, `✅ Price of ${priceAmount} sent to ${targetRaw}`);
+                return;
+            }
+
+            if (cmd === '/paymentapproved') {
+                const targetRaw = parts[1];
+                if (!targetRaw) return;
+                const targetUserId = `${targetRaw}@c.us`;
+                
+                updateSession(targetUserId, { state: 'COMPLETED' });
+                await client.sendMessage(targetUserId, 'Thank you! Your payment is approved ✅\nYour requested service will be completed within the next 24 hours ⏳');
+                await client.sendMessage(adminDest, `✅ Payment approved for ${targetRaw}`);
+                return;
+            }
+
+            if (cmd === '/cancel') {
+                const targetRaw = parts[1];
+                if (!targetRaw) return;
+                const targetUserId = `${targetRaw}@c.us`;
+                clearSession(targetUserId);
+                await client.sendMessage(targetUserId, 'Your order has been cancelled by our team. If you wish to start over, simply send "Hi"!');
+                await client.sendMessage(adminDest, `🚫 Order for ${targetRaw} cancelled.`);
+                return;
+            }
+        }
+
+        // 2. OLD SWIPE-TO-REPLY SUPPORT (Kept for convenience)
         if (message.hasQuotedMsg) {
             const quotedMsg = await message.getQuotedMessage();
             const targetUserId = extractUserId(quotedMsg.body);
@@ -82,11 +155,15 @@ client.on('message_create', async (message) => {
                     const price = text;
                     updateSession(targetUserId, { state: 'WAITING_FOR_PAYMENT', price });
 
-                    const billMessage = `Here is your order summary 🧾\n\nPlatform: ${session.orderDetails.platform}\nService: ${session.orderDetails.service}\nQuantity: ${session.orderDetails.quantity}\n\nTotal Amount: Rs ${price}\n\nPayment Details:\nEasypaisa Account: 03185614193\nName: Muhammad Aamir\n\nPlease send your payment screenshot or write down your Transaction ID (TXID) below after payment ✅`;
+                    const platform = session.orderDetails?.platform || 'Unknown';
+                    const service = session.orderDetails?.service || 'Unknown';
+                    const qty = session.orderDetails?.quantity || 'Unknown';
+
+                    const billMessage = `Here is your order summary 🧾\n\nPlatform: ${platform}\nService: ${service}\nQuantity: ${qty}\n\nTotal Amount: Rs ${price}\n\nPayment Details:\nEasypaisa Account: 03185614193\nName: Muhammad Aamir\n\nPlease send your payment screenshot or write down your Transaction ID (TXID) below after payment ✅`;
 
                     await client.sendMessage(targetUserId, billMessage);
                     if (!fromMe) await message.reply('Price routed to customer.');
-                    return; // Stop here so bot doesn't process this as a user command!
+                    return; 
 
                 } else if (session.state === 'WAITING_FOR_APPROVAL') {
                     if (text.toLowerCase().includes('approve')) {
@@ -96,17 +173,16 @@ client.on('message_create', async (message) => {
                     } else {
                         await client.sendMessage(targetUserId, `Admin message regarding your payment: ${text}`);
                     }
-                    return; // Stop here 
+                    return; 
                 }
             }
         }
         
-        // If the Admin is messaging someone normally (not quoting an order), ignore so we don't spam 
         if (fromMe) return; 
     }
 
+
     // === REGULAR USER LOGIC ===
-    // If the message is outgoing (fromMe) and wasn't caught by the Admin Quote Logic, DO NOT process it through AI.
     if (fromMe) return;
 
     const session = getSession(senderId);
@@ -128,13 +204,15 @@ client.on('message_create', async (message) => {
 
             await client.sendMessage(senderId, 'Thank you! 😊\n\nWe are preparing your pricing.\nPlease wait a minute ⏳');
 
-            // Send notification to your linked phone automatically by referencing your own number
-            const botOwnNumber = client.info.wid._serialized;
-            const adminMsg = `New Order Request:\n\nPlatform: ${response.platform}\nService: ${response.service}\nQuantity: ${response.quantity}\n\nUser Number: ${senderId}\n\n👉 *Reply to this specific message with the price to send the bill!*`;
+            const rawNumber = senderId.split('@')[0];
+            const adminMsg = `*New Order Request:*\n\nPlatform: ${response.platform}\nService: ${response.service}\nQuantity: ${response.quantity}\n\nUser: ${rawNumber}\nDirect DM: wa.me/${rawNumber}\n\n👉 *Reply to this specific message with the price OR type /price ${rawNumber} [amount]*`;
+            
             try {
-                 await client.sendMessage(botOwnNumber, adminMsg);
+                 await client.sendMessage(adminDest, adminMsg);
             } catch(e) {
-                 console.error("Failed to reach Admin:", e);
+                 console.error("Failed to reach Admin Desktop:", e);
+                 // Fallback 
+                 await client.sendMessage('923205719979@c.us', adminMsg).catch(err => console.error("Fallback admin failed", err));
             }
         }
     } else if (session.state === 'WAITING_FOR_PRICE') {
@@ -145,14 +223,14 @@ client.on('message_create', async (message) => {
 
         await client.sendMessage(senderId, 'Thank you! We have forwarded your transaction details to our admin for verification. Please stand by ⏳');
 
-        const botOwnNumber = client.info.wid._serialized;
-        let adminMsg = `TXID Submitted by User: ${senderId}\n\nTXID / Message: ${text}\n\n👉 *Reply to this specific message with "approve" to verify payment!*`;
+        const rawNumber = senderId.split('@')[0];
+        let adminMsg = `*TXID Submitted:*\nUser: ${rawNumber}\n\nTXID / Message: ${text}\n\n👉 *Reply "approve" to this message OR type /paymentapproved ${rawNumber}*`;
         
         try {
-            await client.sendMessage(botOwnNumber, adminMsg);
+            await client.sendMessage(adminDest, adminMsg);
             if (message.hasMedia) {
                 const media = await message.downloadMedia();
-                await client.sendMessage(botOwnNumber, media, { caption: 'Attached Payment Screenshot' });
+                await client.sendMessage(adminDest, media, { caption: 'Attached Payment Screenshot' });
             }
         } catch(e) {
             console.error("Failed to forward TXID to admin:", e);
@@ -162,7 +240,6 @@ client.on('message_create', async (message) => {
         await client.sendMessage(senderId, 'Your transaction is currently under review by our team. You will be notified shortly ⏳');
     
     } else if (session.state === 'COMPLETED') {
-        // Option to restart order
         if (text.toUpperCase() === 'NEW') {
              updateSession(senderId, { state: 'CHATTING', history: [], orderDetails: {} });
              await processUserMessage(getSession(senderId), "Hello");

@@ -31,9 +31,20 @@ function clearSession(userId) {
     sessions.delete(userId);
 }
 
+function getActiveUsers() {
+    let list = [];
+    for (let [userId, data] of sessions.entries()) {
+        if (data.state !== 'CHATTING' && data.state !== 'COMPLETED') {
+            list.push({ userId, data });
+        }
+    }
+    return list;
+}
+
 module.exports = {
     getSession,
     updateSession,
     clearSession,
+    getActiveUsers,
     sessions
 };
