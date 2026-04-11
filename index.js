@@ -4,10 +4,23 @@ const { getSession, updateSession, sessions } = require('./sessions');
 const { processUserMessage } = require('./ai');
 require('dotenv').config();
 
-// Simple Express server for Free Hosting (Render/Koyeb)
+// Simple Express server for Free Hosting (Render)
 const express = require('express');
+const qrcodeWeb = require('qrcode');
 const app = express();
-app.get('/', (req, res) => res.send('Bot is running!'));
+let latestQR = null;
+
+app.get('/', (req, res) => {
+    if (latestQR) {
+        res.send(`<div style="text-align:center; margin-top:50px;">
+                    <h1>Scan this to link your Bot!</h1>
+                    <img src="${latestQR}" style="width:300px; height:300px;" />
+                  </div>`);
+    } else {
+        res.send('<h1>Bot is running! (No QR code pending)</h1>');
+    }
+});
+
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => console.log(`Web server listening on port ${PORT}`));
 
@@ -28,9 +41,9 @@ const client = new Client({
     }
 });
 
-client.on('qr', (qr) => {
-    console.log('SCAN THIS QR CODE TO LINK WHATSAPP:');
-    qrcode.generate(qr, { small: true });
+client.on('qr', async (qr) => {
+    console.log('QR Code generated! Go to your Web URL to scan it.');
+    latestQR = await qrcodeWeb.toDataURL(qr);
 });
 
 client.on('ready', () => {
