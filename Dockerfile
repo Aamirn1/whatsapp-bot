@@ -1,30 +1,32 @@
-FROM node:18-alpine
+FROM node:18-slim
 
-# Install missing shared libraries for Chromium
-RUN apk add --no-cache \
-      chromium \
-      nss \
-      freetype \
-      harfbuzz \
-      ca-certificates \
-      ttf-freefont \
-      nodejs \
-      yarn
+# Install all required libraries for Chromium to run on Debian-based cloud servers
+RUN apt-get update && apt-get install -y \
+    wget \
+    gnupg \
+    ca-certificates \
+    procps \
+    libxss1 \
+    libnss3 \
+    libatk-bridge2.0-0 \
+    libgtk-3-0 \
+    libgbm1 \
+    libasound2 \
+    chromium \
+    && rm -rf /var/lib/apt/lists/*
 
-# Tell Puppeteer to skip installing Chrome mapping because we use the installed package.
+# Point Puppeteer directly to the cleanly installed OS chromium
 ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true \
-    PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium-browser
+    PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
 
 WORKDIR /app
 
-# Install dependencies first
+# Install dependencies
 COPY package*.json ./
 RUN npm install
 
-# Copy application files
 COPY . .
 
-# Expose port (Render/Koyeb sets this as process.env.PORT)
 EXPOSE 3000
 
 CMD ["npm", "start"]
