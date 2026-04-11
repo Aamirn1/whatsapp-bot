@@ -21,7 +21,19 @@ app.get('/', (req, res) => {
 });
 
 const PORT = Math.abs(process.env.PORT || 3000);
-app.listen(PORT, () => console.log(`Web server listening on port ${PORT}`));
+app.listen(PORT, () => {
+    console.log(`Web server listening on port ${PORT}`);
+    
+    // ANTI-SLEEP PINGER FOR RENDER FREE TIER
+    // Pings its own public URL every 10 minutes to prevent the SIGTERM shutdown timeout
+    setInterval(() => {
+        const url = 'https://whatsapp-bot-2-xpmc.onrender.com/';
+        const fetch = require('node-fetch') || global.fetch;
+        if (fetch) {
+            fetch(url).then(res => console.log(`[Keep-Alive] Pinged successfully: ${res.status}`)).catch(err => console.log(`[Keep-Alive] Ping failed: ${err}`));
+        }
+    }, 10 * 60 * 1000);
+});
 
 const client = new Client({
     authStrategy: new LocalAuth(),
